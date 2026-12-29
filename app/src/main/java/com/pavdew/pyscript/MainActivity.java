@@ -64,6 +64,9 @@ public class MainActivity extends Activity {
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(Editable e) { code.removeCallbacks(paint); code.postDelayed(paint, 150); }
         });
+        code.addTextChangedListener(new Pairs());
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 3);
         highlight();
         editor.addView(code, new LinearLayout.LayoutParams(-1, 0, 1));
         // автоотступ после Enter
@@ -161,6 +164,14 @@ public class MainActivity extends Activity {
         menu("Библиотека", () -> { search.setText(""); filter(); show(library); list.scheduleLayoutAnimation(); });
         menu("Открыть файл", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 1));
         menu("Сохранить файл", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 2));
+        // версия Python в самом низу меню
+        drawer.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView version = new TextView(this);
+        version.setText("Python " + Python.getInstance().getModule("platform").callAttr("python_version").toString());
+        version.setTextSize(14);
+        version.setTextColor(Color.GRAY);
+        version.setPadding(48, 32, 48, 48);
+        drawer.addView(version);
         root.addView(drawer, new FrameLayout.LayoutParams(width, -1));
         setContentView(root);
     }
@@ -225,6 +236,66 @@ public class MainActivity extends Activity {
         int count = 0;
         while (count < 4 && line + count < text.length() && text.charAt(line + count) == ' ') count++;
         text.delete(line, line + count);
+    }
+
+    // автозакрытие скобок и кавычек
+    private static class Pairs implements TextWatcher {
+        private static final String OPEN = "([{\"'", CLOSE = ")]}\"'";
+        private String removed = "";
+        private int start, count;
+        private boolean editing;
+
+        public void beforeTextChanged(CharSequence s, int from, int before, int after) {
+            if (!editing) removed = s.subSequence(from, from + before).toString();
+        }
+
+        public void onTextChanged(CharSequence s, int from, int before, int after) {
+            if (!editing) { start = from; count = after; }
+        }
+
+        public void afterTextChanged(Editable text) {
+            if (editing) return;
+            editing = true;
+            if (count == 1) typed(text);
+            else if (count == 0 && removed.length() == 1) erased(text);
+            editing = false;
+        }
+
+        private void typed(Editable text) {
+            char c = text.charAt(start);
+            int next = start + 1;
+            char after = next < text.length() ? text.charAt(next) : ' ';
+            int open = OPEN.indexOf(c);
+            boolean quote = c == '"' || c == '\'';
+            if (open >= 0 && removed.length() > 0) { // есть выделение: оборачиваем его
+                text.insert(next, removed + CLOSE.charAt(open));
+                android.text.Selection.setSelection(text, next, next + removed.length());
+                return;
+            }
+            if (removed.length() > 0) return;
+            if (CLOSE.indexOf(c) >= 0 && after == c) { // такой знак уже стоит: перешагиваем
+                text.delete(next, next + 1);
+                return;
+            }
+            if (open < 0 || Character.isLetterOrDigit(after)) return;
+            String pair = String.valueOf(CLOSE.charAt(open));
+            if (quote && start > 0) {
+                char previous = text.charAt(start - 1);
+                if (start > 1 && previous == c && text.charAt(start - 2) == c) pair = "" + c + c + c;
+                else if (previous == c) return;
+                // апостроф внутри слова не удваиваем, но f"..." и r"..." работают
+                else if (Character.isLetterOrDigit(previous) && "frbFRB".indexOf(previous) < 0) return;
+            }
+            text.insert(next, pair);
+            android.text.Selection.setSelection(text, next);
+        }
+
+        // стёрли открывающий знак пустой пары: убираем и закрывающий
+        private void erased(Editable text) {
+            int open = OPEN.indexOf(removed.charAt(0));
+            if (open >= 0 && start < text.length() && text.charAt(start) == CLOSE.charAt(open))
+                text.delete(start, start + 1);
+        }
     }
 
     // редактор с нумерацией строк
@@ -445,6 +516,7 @@ public class MainActivity extends Activity {
         if (shade.getVisibility() == View.VISIBLE) drawer(false);
         else if (output.getVisibility() == View.VISIBLE) hide(output);
         else if (library.getVisibility() == View.VISIBLE) hide(library);
+        else if (busy) moveTaskToBack(true); // скрипт продолжает работать
         else super.onBackPressed();
     }
 
@@ -483,6 +555,9 @@ public class MainActivity extends Activity {
     private void task(String function, String argument) {
         if (busy) { Toast.makeText(this, "Подождите или нажмите ■", Toast.LENGTH_SHORT).show(); return; }
         busy = true;
+        Intent service = new Intent(this, RunService.class);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
         answers.clear();
         synchronized (pending) { pending.setLength(0); }
         console.setText("");
@@ -490,6 +565,7 @@ public class MainActivity extends Activity {
             try { module().callAttr(function, argument, this, getFilesDir().getAbsolutePath()); }
             catch (Exception e) { out(e.getMessage()); }
             busy = false;
+            startService(new Intent(this, RunService.class).setAction("stop"));
         }).start();
     }
 
