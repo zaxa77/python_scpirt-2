@@ -1,0 +1,23 @@
+plugins { id 'com.android.application'; id 'com.chaquo.python' }
+android {
+    namespace 'com.pavdew.pyscript'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.pavdew.pyscript'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+}
+chaquopy {
+    defaultConfig {
+        version '3.11'
+        pip {
+            ['packaging', 'numpy', 'pandas', 'matplotlib', 'pillow', 'lxml', 'cryptography',
+             'requests', 'beautifulsoup4', 'pyTelegramBotAPI', 'telethon', 'flask', 'openpyxl',
+             'yt-dlp', 'qrcode', 'colorama', 'rich', 'tqdm', 'python-dotenv', 'schedule'].each { install it }
+        }
+    }
+}

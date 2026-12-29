@@ -1,0 +1,12 @@
+<resources>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFD43B</item>
+        <item name="android:statusBarColor">#2E2E32</item>
+        <item name="android:navigationBarColor">#232326</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:popupMenuStyle">@style/RoundMenu</item>
+    </style>
+    <style name="RoundMenu" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup</item>
+    </style>
+</resources>
