@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
     private static final String EXTRA = "httpx pypdf python-docx fastapi discord.py python-telegram-bot pytz python-dateutil pyyaml click jinja2 tabulate feedparser wikipedia gtts pyfiglet emoji faker pyjwt websockets paho-mqtt peewee sqlalchemy xlsxwriter markdown sympy mpmath networkx";
 
     private LinearLayout output, library, drawer;
-    private View shade;
+    private View shade, home;
     private EditText search;
     private final java.util.ArrayList<String> rows = new java.util.ArrayList<>();
     private ArrayAdapter<String> adapter;
@@ -36,6 +36,8 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         FrameLayout root = new FrameLayout(this);
+        home = root;
+        root.setFocusableInTouchMode(true);
 
         LinearLayout editor = screen(BG);
         editor.addView(header("☰", v -> drawer(true), "Python Script", "⋮", v -> {
@@ -64,6 +66,23 @@ public class MainActivity extends Activity {
         });
         highlight();
         editor.addView(code, new LinearLayout.LayoutParams(-1, 0, 1));
+        // автоотступ после Enter
+        code.setFilters(new InputFilter[] { (source, start, end, dest, dstart, dend) -> {
+            if (end - start != 1 || source.charAt(start) != '\n') return null;
+            String before = dest.subSequence(0, dstart).toString();
+            return "\n" + spaces(indentAfter(before.substring(before.lastIndexOf('\n') + 1)));
+        } });
+
+        // панель символов: листается вбок
+        LinearLayout keys = new LinearLayout(this);
+        keys.addView(key_("Tab", v -> tab()));
+        for (String symbol : ": ; ' \" # ( ) [ ] { } < > = - + * / ^ % $ | ! ? _".split(" "))
+            keys.addView(key_(symbol, v -> insert(symbol)));
+        keys.addView(key_("⇤", v -> unindent()));
+        HorizontalScrollView bar = new HorizontalScrollView(this);
+        bar.setBackgroundColor(PANEL);
+        bar.addView(keys);
+        editor.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         root.addView(editor);
 
         float dp = getResources().getDisplayMetrics().density;
@@ -79,7 +98,8 @@ public class MainActivity extends Activity {
         circle.setColor(YELLOW);
         play.setBackground(circle);
         FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams((int) (52 * dp), (int) (52 * dp), Gravity.BOTTOM | Gravity.END);
-        corner.setMargins(0, 0, (int) (20 * dp), (int) (20 * dp));
+        corner.setMargins(0, 0, (int) (20 * dp), (int) (68 * dp));
+        press(play);
         root.addView(play, corner);
 
         output = screen(DARK);
@@ -114,6 +134,9 @@ public class MainActivity extends Activity {
         adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
         ListView list = new ListView(this);
         list.setAdapter(adapter);
+        android.view.animation.Animation fade = new android.view.animation.AlphaAnimation(0, 1);
+        fade.setDuration(220);
+        list.setLayoutAnimation(new android.view.animation.LayoutAnimationController(fade, 0.12f));
         list.setOnItemClickListener((parent, view, position, id) -> {
             String row = rows.get(position);
             if (row.startsWith("✓")) { Toast.makeText(this, "Уже установлен", Toast.LENGTH_SHORT).show(); return; }
@@ -135,11 +158,73 @@ public class MainActivity extends Activity {
         drawer.setBackgroundColor(PANEL);
         drawer.setClickable(true);
         drawer.setTranslationX(-width);
-        menu("Библиотека", () -> { search.setText(""); filter(); show(library); });
+        menu("Библиотека", () -> { search.setText(""); filter(); show(library); list.scheduleLayoutAnimation(); });
         menu("Открыть файл", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 1));
         menu("Сохранить файл", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 2));
         root.addView(drawer, new FrameLayout.LayoutParams(width, -1));
         setContentView(root);
+    }
+
+    private TextView key_(String text, View.OnClickListener action) {
+        float dp = getResources().getDisplayMetrics().density;
+        TextView view = icon(text, Color.WHITE, action);
+        view.setTextSize(18);
+        view.setLayoutParams(new LinearLayout.LayoutParams((int) (60 * dp), (int) (48 * dp)));
+        return view;
+    }
+
+    private static String spaces(int count) {
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append(' ');
+        return result.toString();
+    }
+
+    // сколько пробелов нужно на строке, следующей за line
+    private static int indentAfter(String line) {
+        int indent = 0;
+        while (indent < line.length() && line.charAt(indent) == ' ') indent++;
+        String text = line.replaceAll("\"[^\"]*\"|'[^']*'", "\"\"").replaceAll("#.*", "").trim();
+        if (text.endsWith(":") || text.endsWith("(") || text.endsWith("[") || text.endsWith("{")) return indent + 4;
+        if (text.matches("(return|pass|break|continue|raise)\\b.*")) return Math.max(0, indent - 4);
+        return indent;
+    }
+
+    private void insert(String symbol) {
+        int a = Math.max(0, code.getSelectionStart()), b = Math.max(0, code.getSelectionEnd());
+        code.getText().replace(Math.min(a, b), Math.max(a, b), symbol);
+    }
+
+    private void tab() {
+        Editable text = code.getText();
+        int from = Math.max(0, Math.min(code.getSelectionStart(), code.getSelectionEnd()));
+        int to = Math.max(from, Math.max(code.getSelectionStart(), code.getSelectionEnd()));
+        String all = text.toString();
+        int line = all.lastIndexOf('\n', from - 1) + 1;
+        if (from != to) { // выделено: сдвигаем все выделенные строки
+            for (int i = all.lastIndexOf('\n', to - 2); i >= line; i = all.lastIndexOf('\n', i - 1)) {
+                text.insert(i + 1, "    ");
+                if (i == 0) break;
+            }
+            text.insert(line, "    ");
+            return;
+        }
+        String left = all.substring(line, from);
+        int count = 4 - left.length() % 4;
+        if (line > 0 && left.trim().isEmpty()) { // в начале строки: сразу до нужного уровня
+            int previous = all.lastIndexOf('\n', line - 2) + 1;
+            int need = indentAfter(all.substring(previous, line - 1));
+            if (need > left.length()) count = need - left.length();
+        }
+        text.insert(from, spaces(count));
+    }
+
+    private void unindent() {
+        Editable text = code.getText();
+        int cursor = Math.max(0, code.getSelectionStart());
+        int line = text.toString().lastIndexOf('\n', cursor - 1) + 1;
+        int count = 0;
+        while (count < 4 && line + count < text.length() && text.charAt(line + count) == ' ') count++;
+        text.delete(line, line + count);
     }
 
     // редактор с нумерацией строк
@@ -155,6 +240,75 @@ public class MainActivity extends Activity {
             paint.setTextSize(12 * dp);
             paint.setTextAlign(Paint.Align.RIGHT);
             setPadding(gutter + (int) (10 * dp), 0, 0, 0);
+        }
+
+        // Прокрутка пальцем во все стороны с инерцией. Без неё Android
+        // при свайпе двигает курсор вместо текста.
+        private final OverScroller scroller = new OverScroller(getContext());
+        private VelocityTracker tracker;
+        private float downX, downY, lastX, lastY;
+        private boolean dragging;
+
+        private int maxX() {
+            float widest = 0;
+            for (int i = 0; i < getLineCount(); i++) widest = Math.max(widest, getLayout().getLineWidth(i));
+            return Math.max(0, (int) widest + getTotalPaddingLeft() + getTotalPaddingRight() - getWidth());
+        }
+
+        private int maxY() {
+            return Math.max(0, getLayout().getHeight() + getTotalPaddingTop() + getTotalPaddingBottom() - getHeight());
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (getLayout() == null) return super.onTouchEvent(e);
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                scroller.forceFinished(true);
+                if (tracker != null) tracker.recycle();
+                tracker = VelocityTracker.obtain();
+                downX = lastX = e.getX();
+                downY = lastY = e.getY();
+                dragging = false;
+            }
+            if (tracker != null) tracker.addMovement(e);
+            if (action == MotionEvent.ACTION_MOVE) {
+                int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                // после долгого нажатия не перехватываем: это выделение текста
+                if (!dragging && Math.hypot(e.getX() - downX, e.getY() - downY) > slop
+                        && e.getEventTime() - e.getDownTime() < ViewConfiguration.getLongPressTimeout()) {
+                    dragging = true;
+                    MotionEvent cancel = MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.onTouchEvent(cancel);
+                    cancel.recycle();
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                if (dragging) {
+                    int x = getScrollX() + Math.round(lastX - e.getX());
+                    int y = getScrollY() + Math.round(lastY - e.getY());
+                    scrollTo(Math.max(0, Math.min(x, maxX())), Math.max(0, Math.min(y, maxY())));
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    return true;
+                }
+            }
+            if (dragging && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+                if (action == MotionEvent.ACTION_UP && tracker != null) {
+                    tracker.computeCurrentVelocity(1000);
+                    scroller.fling(getScrollX(), getScrollY(), (int) -tracker.getXVelocity(), (int) -tracker.getYVelocity(),
+                        0, maxX(), 0, maxY());
+                    postInvalidateOnAnimation();
+                }
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override public void computeScroll() {
+            if (scroller != null && scroller.computeScrollOffset()) {
+                scrollTo(scroller.getCurrX(), scroller.getCurrY());
+                postInvalidateOnAnimation();
+            } else super.computeScroll();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -203,7 +357,18 @@ public class MainActivity extends Activity {
         int size = (int) (56 * getResources().getDisplayMetrics().density);
         view.setLayoutParams(new LinearLayout.LayoutParams(size, size));
         view.setOnClickListener(action);
+        if (action != null) press(view);
         return view;
+    }
+
+    private void press(View view) {
+        view.setOnTouchListener((v, event) -> {
+            int a = event.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) v.animate().scaleX(0.9f).scaleY(0.9f).alpha(0.7f).setStartDelay(0).setDuration(90).start();
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
+                v.animate().scaleX(1).scaleY(1).alpha(1).setStartDelay(0).setDuration(180).start();
+            return false;
+        });
     }
 
     private void menu(String text, Runnable action) {
@@ -213,12 +378,26 @@ public class MainActivity extends Activity {
         item.setTextColor(Color.WHITE);
         item.setPadding(48, 48, 48, 48);
         item.setOnClickListener(v -> { drawer(false); action.run(); });
+        press(item);
         drawer.addView(item);
+    }
+
+    // убирает клавиатуру и жёлтую каплю курсора (она рисуется поверх всех окон)
+    private void unfocus() {
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(home.getWindowToken(), 0);
+        home.requestFocus();
     }
 
     private void drawer(boolean open) {
         if (open) {
-            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(code.getWindowToken(), 0);
+            unfocus();
+            for (int i = 0; i < drawer.getChildCount(); i++) {
+                View item = drawer.getChildAt(i);
+                item.setAlpha(0);
+                item.setTranslationX(-60);
+                item.animate().alpha(1).translationX(0).setStartDelay(60 + i * 45L).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator(2)).start();
+            }
             shade.setAlpha(0);
             shade.setVisibility(View.VISIBLE);
         }
@@ -228,7 +407,7 @@ public class MainActivity extends Activity {
     }
 
     private void show(View screen) {
-        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(code.getWindowToken(), 0);
+        unfocus();
         if (screen == output) library.setVisibility(View.GONE);
         screen.animate().cancel();
         screen.setTranslationX(getResources().getDisplayMetrics().widthPixels);
@@ -237,6 +416,7 @@ public class MainActivity extends Activity {
     }
 
     private void hide(View screen) {
+        unfocus();
         screen.animate().translationX(screen.getWidth()).setDuration(250).setInterpolator(new DecelerateInterpolator())
             .withLayer().withEndAction(() -> screen.setVisibility(View.GONE)).start();
     }
@@ -328,7 +508,7 @@ public class MainActivity extends Activity {
     private void flush() {
         synchronized (pending) { console.append(pending); pending.setLength(0); }
         if (console.length() > 30000) console.setText(console.getText().subSequence(console.length() - 20000, console.length()));
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        scroll.post(() -> scroll.smoothScrollTo(0, console.getBottom()));
     }
 
     public String ask(String prompt) throws InterruptedException {
