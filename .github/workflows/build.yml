@@ -11,6 +11,10 @@ jobs:
         with: { python-version: '3.11' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
+      - run: unzip -q *.zip -d src
       - run: gradle assembleDebug
+        working-directory: src/python_scpirt-2-main
       - uses: actions/upload-artifact@v4
-        with: { name: PythonScript-apk, path: app/build/outputs/apk/debug/*.apk }
+        with:
+          name: PythonScript-apk
+          path: src/python_scpirt-2-main/app/build/outputs/apk/debug/*.apk
